@@ -32,10 +32,12 @@ from services.session_persistence import (  # noqa: E402
     auto_save_on_change,
     get_cookie_manager,
     request_clear_profile,
+    request_set_consent,
     restore_session_from_cookie,
 )
 from ui.components import (  # noqa: E402
     render_card_grid,
+    render_cookie_consent_banner,
     render_genre_chips,
     render_section_header,
     render_taste_shelf,
@@ -89,6 +91,7 @@ def _init_session_state() -> None:
         "allow_external_covers": True,
         "search_query": "",
         "browse_genre": "Tất cả",
+        "cookie_consent": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -159,6 +162,10 @@ def _set_browse_genre(genre: str) -> None:
     st.session_state.browse_genre = genre
 
 
+def _on_toggle_cookie_consent() -> None:
+    request_set_consent(bool(st.session_state.get("ui_cookie_consent")))
+
+
 @st.dialog("Báo cáo đánh giá mô hình", width="large")
 def _show_reports_dialog() -> None:
     reports = load_evaluation_reports(REPORTS_DIR)
@@ -208,15 +215,26 @@ def _render_settings_popover(recommender: Recommender, cookie_manager: Any) -> N
         )
 
         st.divider()
-        st.markdown("**Lưu trữ sở thích**")
+        st.markdown("**Lưu trữ sở thích (Cookie)**")
+        consent_val = st.session_state.get("cookie_consent")
+        st.checkbox(
+            "Cho phép lưu sở thích bằng cookie",
+            value=(consent_val is True),
+            key="ui_cookie_consent",
+            on_change=_on_toggle_cookie_consent,
+        )
+
         seeds = st.session_state.get("seeds", {})
-        if seeds:
+        if consent_val is True:
+            msg = f"{len(seeds)} tác phẩm đã lưu trên trình duyệt này" if seeds else "Đã bật lưu cookie (chưa chọn tác phẩm)"
             st.markdown(
-                f'<span class="session-badge"><span class="dot"></span>{len(seeds)} tác phẩm đã lưu trên trình duyệt này</span>',
+                f'<span class="session-badge"><span class="dot"></span>{msg}</span>',
                 unsafe_allow_html=True,
             )
+        elif consent_val is False:
+            st.caption("Đang ở chế độ tạm thời — sở thích sẽ không lưu sau khi đóng trang.")
         else:
-            st.caption("Sở thích được tự động lưu vào cookie trình duyệt. Mở lại trang sẽ nhớ bạn.")
+            st.caption("Bật tùy chọn trên để tự động ghi nhớ sở thích khi mở lại trang.")
         if st.button("Xóa dữ liệu cookie", key="clear_cookie_btn", use_container_width=True):
             request_clear_profile()
             st.rerun()
@@ -316,6 +334,13 @@ def main() -> None:
 
     # Auto-save seeds and display preferences to cookie on change
     auto_save_on_change(cookie_manager, seeds)
+
+    # Cookie consent prompt for first-time visitors (or after clearing cookies)
+    if st.session_state.get("cookie_consent") is None and st.session_state.get("_cookie_restored"):
+        render_cookie_consent_banner(
+            on_accept=lambda: (request_set_consent(True), st.rerun()),
+            on_decline=lambda: (request_set_consent(False), st.rerun()),
+        )
 
     sfw_only: bool = st.session_state.sfw_only
     exclude_franchise: bool = st.session_state.exclude_franchise

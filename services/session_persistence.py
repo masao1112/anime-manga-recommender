@@ -1,8 +1,7 @@
-"""Cookie-based session persistence without login.
+"""Single-cookie session persistence with explicit user consent and cloud-iframe support.
 
-Uses Streamlit's synchronous `st.context.cookies` for instant zero-flash reads on
-page reload, paired with `extra_streamlit_components.CookieManager` for browser
-cookie writes/deletes. No server-side user accounts or login are required.
+Stores consent, taste seeds, and display preferences in one compact JSON cookie
+(`animashelf_profile`) so saves and clears are atomic with zero multi-iframe race.
 """
 
 from __future__ import annotations
@@ -22,6 +21,17 @@ PREF_KEYS = ("sfw_only", "exclude_franchise", "allow_external_covers", "top_k")
 
 def get_cookie_manager() -> stx.CookieManager:
     return stx.CookieManager(key="animashelf_cookies")
+
+
+def _cookie_security_attrs() -> tuple[str, bool]:
+    """Use SameSite=None; Secure on HTTPS (required inside cloud iframes), Lax on HTTP localhost."""
+    try:
+        url = str(getattr(getattr(st, "context", None), "url", "") or "")
+        if url.startswith("https://"):
+            return "none", True
+    except Exception:
+        pass
+    return "lax", False
 
 
 def parse_profile_payload(raw: Any) -> dict[str, Any] | None:
@@ -55,22 +65,46 @@ def _sanitize_seeds(raw_seeds: Any) -> dict[str, float]:
     return clean
 
 
+def _read_cookie_raw(name: str, cookie_manager: stx.CookieManager | None = None) -> Any:
+    try:
+        ctx_cookies = getattr(st, "context", None)
+        if ctx_cookies is not None and hasattr(ctx_cookies, "cookies"):
+            val = ctx_cookies.cookies.get(name)
+            if val is not None and val != "":
+                return val
+    except Exception:
+        pass
+    if cookie_manager is not None:
+        try:
+            val = cookie_manager.get(name)
+            if val is not None and val != "":
+                return val
+        except Exception:
+            return None
+    return None
+
+
 def save_profile(
     cookie_manager: stx.CookieManager,
     seeds: dict[str, float],
     prefs: dict[str, Any] | None = None,
+    consent: bool = True,
 ) -> None:
-    """Persist the current taste profile and display preferences into a browser cookie."""
-    payload: dict[str, Any] = {"seeds": seeds}
-    if prefs:
-        payload["prefs"] = prefs
+    """Persist consent, taste profile, and preferences atomically in a single cookie."""
+    same_site, secure = _cookie_security_attrs()
+    payload: dict[str, Any] = {"consent": consent}
+    if consent:
+        payload["seeds"] = seeds
+        if prefs:
+            payload["prefs"] = prefs
     serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     try:
         cookie_manager.set(
             COOKIE_KEY,
             serialized,
             expires_at=datetime.now() + timedelta(days=COOKIE_EXPIRY_DAYS),
-            same_site="lax",
+            same_site=same_site,
+            secure=secure if secure else None,
             key="save_profile_cookie",
         )
     except Exception:
@@ -78,48 +112,44 @@ def save_profile(
 
 
 def load_profile(cookie_manager: stx.CookieManager | None = None) -> dict[str, Any] | None:
-    """Read previously saved taste profile from st.context.cookies first, then CookieManager."""
-    try:
-        ctx_cookies = getattr(st, "context", None)
-        if ctx_cookies is not None and hasattr(ctx_cookies, "cookies"):
-            parsed = parse_profile_payload(ctx_cookies.cookies.get(COOKIE_KEY))
-            if parsed is not None:
-                return parsed
-    except Exception:
-        pass
-
-    if cookie_manager is not None:
-        try:
-            return parse_profile_payload(cookie_manager.get(COOKIE_KEY))
-        except Exception:
-            return None
-    return None
+    """Read previously saved profile payload from st.context.cookies or CookieManager."""
+    return parse_profile_payload(_read_cookie_raw(COOKIE_KEY, cookie_manager))
 
 
 def clear_profile(cookie_manager: stx.CookieManager) -> None:
-    """Remove the saved profile cookie safely (must run on a non-aborted render pass)."""
+    """Expire and empty the single profile cookie atomically on a non-aborted render pass."""
+    same_site, secure = _cookie_security_attrs()
     try:
-        # Expire the cookie using the exact same attributes (path='/', same_site='lax') used when setting it
         cookie_manager.set(
             COOKIE_KEY,
             "",
             expires_at=datetime.now() - timedelta(days=1),
-            same_site="lax",
+            same_site=same_site,
+            secure=secure if secure else None,
             key="delete_profile_cookie",
         )
     except Exception:
         pass
-    st.session_state["_last_saved_signature"] = _snapshot_signature({}, _current_prefs())
+    st.session_state["_last_saved_signature"] = _snapshot_signature({}, _current_prefs(), None)
 
 
 def request_clear_profile() -> None:
-    """Clear session seeds and defer cookie deletion to the post-rerun render pass."""
-    st.session_state.seeds = {}
+    """Clear session seeds/consent and defer cookie expiry to the post-rerun render pass."""
+    st.session_state["seeds"] = {}
+    st.session_state["cookie_consent"] = None
+    st.session_state.pop("ui_cookie_consent", None)
     st.session_state["_pending_clear_cookie"] = True
 
 
-def _snapshot_signature(seeds: dict[str, float], prefs: dict[str, Any]) -> str:
-    return json.dumps({"seeds": seeds, "prefs": prefs}, sort_keys=True, separators=(",", ":"))
+def request_set_consent(allowed: bool) -> None:
+    """Record user cookie consent choice and flush to browser cookie on post-rerun pass."""
+    st.session_state["cookie_consent"] = allowed
+    st.session_state.pop("ui_cookie_consent", None)
+    st.session_state["_last_saved_signature"] = None
+
+
+def _snapshot_signature(seeds: dict[str, float], prefs: dict[str, Any], consent: bool | None) -> str:
+    return json.dumps({"consent": consent, "seeds": seeds, "prefs": prefs}, sort_keys=True, separators=(",", ":"))
 
 
 def _current_prefs() -> dict[str, Any]:
@@ -127,41 +157,66 @@ def _current_prefs() -> dict[str, Any]:
 
 
 def restore_session_from_cookie(cookie_manager: stx.CookieManager) -> bool:
-    """Restore seeds and preferences from browser cookie into session state once per session."""
+    """Restore consent, seeds, and prefs from cookie once CookieManager is ready."""
     if st.session_state.get("_cookie_restored"):
         return False
 
+    cm_cookies = getattr(cookie_manager, "cookies", None)
+    cm_ready = isinstance(cm_cookies, dict) and len(cm_cookies) > 0
     profile = load_profile(cookie_manager)
+
+    # Behind cloud proxies (Streamlit Cloud), st.context.cookies may omit JS cookies and
+    # CookieManager returns default={} on Render #1 until React mounts and triggers Render #2.
+    if profile is None and not cm_ready:
+        passes = int(st.session_state.get("_cookie_probe_passes", 0))
+        if passes < 1:
+            st.session_state["_cookie_probe_passes"] = passes + 1
+            return False
+
     if profile is not None:
-        clean_seeds = _sanitize_seeds(profile.get("seeds"))
-        if clean_seeds:
-            st.session_state.seeds = clean_seeds
-        prefs = profile.get("prefs")
-        if isinstance(prefs, dict):
-            for pref_key in PREF_KEYS:
-                if pref_key in prefs:
-                    st.session_state[pref_key] = prefs[pref_key]
+        consent = profile.get("consent")
+        if consent is False:
+            st.session_state["cookie_consent"] = False
+            st.session_state.pop("ui_cookie_consent", None)
+        else:
+            st.session_state["cookie_consent"] = True
+            st.session_state.pop("ui_cookie_consent", None)
+            clean_seeds = _sanitize_seeds(profile.get("seeds"))
+            if clean_seeds:
+                st.session_state["seeds"] = clean_seeds
+            prefs = profile.get("prefs")
+            if isinstance(prefs, dict):
+                for pref_key in PREF_KEYS:
+                    if pref_key in prefs:
+                        st.session_state[pref_key] = prefs[pref_key]
 
     st.session_state["_cookie_restored"] = True
-    # Snapshot baseline right after restore so initial page load never overwrites cookies
     st.session_state["_last_saved_signature"] = _snapshot_signature(
         st.session_state.get("seeds", {}),
         _current_prefs(),
+        st.session_state.get("cookie_consent"),
     )
     return bool(st.session_state.get("seeds"))
 
 
 def auto_save_on_change(cookie_manager: stx.CookieManager, seeds: dict[str, float]) -> None:
-    """Persist seeds and preferences to cookie (or flush a pending clear) without calling st.rerun()."""
+    """Persist consent, seeds, and preferences atomically when consented & changed."""
     if st.session_state.pop("_pending_clear_cookie", False):
         clear_profile(cookie_manager)
         return
-    prefs = _current_prefs()
-    sig = _snapshot_signature(seeds, prefs)
-    prev_sig = st.session_state.get("_last_saved_signature")
-    if prev_sig is None:
-        st.session_state["_last_saved_signature"] = sig
+
+    if not st.session_state.get("_cookie_restored"):
         return
+
+    consent = st.session_state.get("cookie_consent")
+    if consent is None:
+        return
+
+    prefs = _current_prefs()
+    effective_seeds = seeds if consent is True else {}
+    effective_prefs = prefs if consent is True else {}
+    sig = _snapshot_signature(effective_seeds, effective_prefs, consent)
+    prev_sig = st.session_state.get("_last_saved_signature")
     if sig != prev_sig:
-        save_profile(cookie_manager, seeds, prefs)
+        save_profile(cookie_manager, effective_seeds, effective_prefs, consent=bool(consent))
         st.session_state["_last_saved_signature"] = sig

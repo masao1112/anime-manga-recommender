@@ -19,7 +19,11 @@ from services.recommender_service import (  # noqa: E402
     resolve_starter_pack,
     search_items,
 )
-from services.session_persistence import _sanitize_seeds, parse_profile_payload  # noqa: E402
+from services.session_persistence import (  # noqa: E402
+    _sanitize_seeds,
+    parse_profile_payload,
+    restore_session_from_cookie,
+)
 
 
 def _sample_catalog(tmp_path: Path) -> pd.DataFrame:
@@ -233,3 +237,34 @@ def test_parse_profile_payload_handles_raw_and_url_encoded_json():
     assert parse_profile_payload("") is None
     assert parse_profile_payload("not-json") is None
     assert _sanitize_seeds({"anime:1": 2.0, "manga:5": -2.0}) == {"anime:1": 1.0, "manga:5": -1.0}
+
+
+def test_restore_session_waits_for_cloud_cookie_manager_mount(monkeypatch):
+    import services.session_persistence as sp
+
+    fake_state: dict = {"seeds": {}, "cookie_consent": None}
+    monkeypatch.setattr(sp.st, "session_state", fake_state)
+    monkeypatch.setattr(sp.st, "context", type("Ctx", (), {"cookies": {}, "url": "https://animashelf.streamlit.app/"})())
+
+    class FakeCookieManager:
+        def __init__(self, cookies):
+            self.cookies = cookies
+
+        def get(self, key):
+            return self.cookies.get(key)
+
+    # Render #1: st.context.cookies empty (proxy stripped) and CookieManager not mounted yet (default={})
+    cm_render1 = FakeCookieManager({})
+    assert not restore_session_from_cookie(cm_render1)
+    assert fake_state.get("_cookie_restored") is not True
+
+    # Render #2: CookieManager React mounted and returned saved cookie
+    cm_render2 = FakeCookieManager({
+        sp.COOKIE_KEY: '{"consent":true,"seeds":{"anime:1":1.0},"prefs":{"top_k":10}}',
+    })
+    assert restore_session_from_cookie(cm_render2)
+    assert fake_state.get("_cookie_restored") is True
+    assert fake_state["cookie_consent"] is True
+    assert fake_state["seeds"] == {"anime:1": 1.0}
+    assert fake_state["top_k"] == 10
+    assert sp._cookie_security_attrs() == ("none", True)

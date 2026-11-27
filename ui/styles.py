@@ -40,13 +40,45 @@ div[data-testid="stMainBlockContainer"],
     padding-right: 2rem !important;
     max-width: 1460px !important;
 }}
-/* Collapse invisible style/cookie-iframe containers so they add zero gap above header */
-div[data-testid="stElementContainer"]:has(style),
-div[data-testid="stElementContainer"]:has(iframe[height="0"]) {{
+/* Collapse invisible style/cookie-iframe containers without display:none so React CookieManager always mounts */
+div[data-testid="stElementContainer"]:has(> div > style) {{
     display: none !important;
     margin: 0 !important;
     padding: 0 !important;
     height: 0 !important;
+}}
+.element-container:has(iframe[height="0"]),
+div[data-testid="stElementContainer"]:has(iframe[height="0"]) {{
+    display: block !important;
+    position: absolute !important;
+    width: 0 !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    opacity: 0 !important;
+    overflow: hidden !important;
+    pointer-events: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}}
+
+/* Cookie consent banner */
+.cookie-consent-card {{
+    background: linear-gradient(135deg, #161D2C 0%, #131824 100%);
+    border: 1px solid rgba(229, 72, 77, 0.32);
+    border-radius: 10px;
+    padding: 0.75rem 1rem;
+    margin: 0.25rem 0 0.55rem 0;
+}}
+.cookie-consent-title {{
+    font-size: 0.88rem;
+    font-weight: 650;
+    color: #F3F5F8;
+    margin-bottom: 0.18rem;
+}}
+.cookie-consent-desc {{
+    font-size: 0.77rem;
+    color: #9BA5B9;
+    line-height: 1.4;
 }}
 
 /* Compact brand header */

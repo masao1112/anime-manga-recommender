@@ -81,6 +81,29 @@ def format_subtitle(row: Mapping[str, Any], extra: Mapping[str, str] | None = No
     return " · ".join(parts) if parts else media.title()
 
 
+def render_cookie_consent_banner(
+    on_accept: Callable[[], None],
+    on_decline: Callable[[], None],
+) -> None:
+    """Render a clean cookie permission prompt so users can explicitly enable cookie persistence."""
+    with st.container(border=False):
+        st.markdown(
+            '<div class="cookie-consent-card">'
+            '<div class="cookie-consent-title">Cho phép lưu cookie trên trình duyệt?</div>'
+            '<div class="cookie-consent-desc">'
+            "AnimaShelf sử dụng cookie trình duyệt để tự động ghi nhớ các anime/manga bạn đã thích "
+            "khi tải lại hoặc mở lại trang mà không cần đăng nhập."
+            "</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        c1, c2, _ = st.columns([1.45, 1.35, 3.2], gap="small")
+        if c1.button("Cho phép lưu cookie", type="primary", key="consent_accept_btn", use_container_width=True):
+            on_accept()
+        if c2.button("Chỉ dùng tạm thời", key="consent_decline_btn", use_container_width=True):
+            on_decline()
+
+
 def render_section_header(title: str, subtitle: str = "") -> None:
     right = f'<span class="section-meta">{escape(subtitle)}</span>' if subtitle else ""
     st.markdown(
