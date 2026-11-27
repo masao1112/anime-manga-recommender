@@ -241,6 +241,19 @@ def _render_settings_popover(recommender: Recommender, cookie_manager: Any) -> N
                 _show_reports_dialog()
 
 
+def _resolve_data_dir(user_dir: str) -> str:
+    """Prefer explicit path or env/kaggle cache, falling back to repo-bundled data/."""
+    if user_dir:
+        return user_dir
+    default_paths = find_catalog_files(None)
+    if "anime" in default_paths and "manga" in default_paths:
+        return ""
+    bundled = HERE / "data"
+    if (bundled / "anime.csv").is_file() or (bundled / "manga.csv").is_file():
+        return str(bundled)
+    return ""
+
+
 def main() -> None:
     st.set_page_config(
         page_title="AnimaShelf — Khám phá Anime & Manga",
@@ -254,7 +267,7 @@ def main() -> None:
     cookie_manager = get_cookie_manager()
     restore_session_from_cookie(cookie_manager)
 
-    data_dir = st.session_state.data_dir
+    data_dir = _resolve_data_dir(st.session_state.data_dir)
     source_paths = find_catalog_files(data_dir or None)
     if not source_paths:
         st.error("Chưa tìm thấy dữ liệu anime.csv / manga.csv. Mở Cài đặt hoặc xem README để cấu hình.")
