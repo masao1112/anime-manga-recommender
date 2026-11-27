@@ -431,8 +431,10 @@ div[data-testid="stElementContainer"]:has(.taste-rm-marker) + div[data-testid="s
 /* ---- Compact taste shelf (horizontal scroll when >5) ---- */
 .taste-strip-wrap {{
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x mandatory;
     scrollbar-width: thin;
-    scrollbar-color: rgba(255,255,255,0.16) transparent;
+    scrollbar-color: rgba(255,255,255,0.22) transparent;
     padding-bottom: 6px;
     margin-bottom: 0.35rem;
 }}
@@ -444,6 +446,7 @@ div[data-testid="stElementContainer"]:has(.taste-rm-marker) + div[data-testid="s
 .taste-mini {{
     flex: 0 0 auto;
     width: 106px;
+    scroll-snap-align: start;
     background: #141925;
     border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 9px;
@@ -602,6 +605,35 @@ div[data-testid="stLinkButton"] a:hover {{
         grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
         gap: 0.65rem !important;
     }}
+    /* Tablet fits 3 cards per row: 4+ liked items automatically become a horizontal slider */
+    div[data-testid="stHorizontalBlock"]:has(.taste-marker):has(> div[data-testid="stColumn"]:nth-child(4)) {{
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        scroll-snap-type: x mandatory;
+        gap: 0.65rem !important;
+        padding-bottom: 6px !important;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    }}
+    div[data-testid="stHorizontalBlock"]:has(.taste-marker):has(> div[data-testid="stColumn"]:nth-child(4)) > div[data-testid="stColumn"]:has(.taste-marker) {{
+        flex: 0 0 156px !important;
+        width: 156px !important;
+        min-width: 156px !important;
+        scroll-snap-align: start;
+    }}
+    div[data-testid="stHorizontalBlock"]:has(.taste-manage-item) {{
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 0.65rem !important;
+    }}
+    div[data-testid="stHorizontalBlock"]:has(.taste-manage-item) > div[data-testid="stColumn"] {{
+        width: auto !important;
+        min-width: 0 !important;
+        flex: none !important;
+    }}
 }}
 
 @media (max-width: 640px) {{
@@ -636,6 +668,28 @@ div[data-testid="stLinkButton"] a:hover {{
     div[data-testid="stHorizontalBlock"]:has(.taste-marker) {{
         grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
         gap: 0.55rem !important;
+    }}
+    /* Mobile fits 2 cards per row: 3+ liked items automatically become a horizontal slider */
+    div[data-testid="stHorizontalBlock"]:has(.taste-marker):has(> div[data-testid="stColumn"]:nth-child(3)) {{
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        scroll-snap-type: x mandatory;
+        gap: 0.55rem !important;
+        padding-bottom: 6px !important;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    }}
+    div[data-testid="stHorizontalBlock"]:has(.taste-marker):has(> div[data-testid="stColumn"]:nth-child(3)) > div[data-testid="stColumn"]:has(.taste-marker) {{
+        flex: 0 0 128px !important;
+        width: 128px !important;
+        min-width: 128px !important;
+        scroll-snap-align: start;
+    }}
+    div[data-testid="stHorizontalBlock"]:has(.taste-manage-item) {{
+        grid-template-columns: minmax(0, 1fr) !important;
     }}
     div[data-testid="stHorizontalBlock"]:has(.card-marker) > div[data-testid="stColumn"]:has(.card-marker),
     div[data-testid="stHorizontalBlock"]:has(.taste-marker) > div[data-testid="stColumn"]:has(.taste-marker) {{
