@@ -268,3 +268,11 @@ def test_restore_session_waits_for_cloud_cookie_manager_mount(monkeypatch):
     assert fake_state["seeds"] == {"anime:1": 1.0}
     assert fake_state["top_k"] == 10
     assert sp._cookie_security_attrs() == ("none", True)
+
+    # Cleared payload {"consent": null, "seeds": {}} restores consent=None so banner reappears
+    cleared_state: dict = {"seeds": {}, "cookie_consent": True}
+    monkeypatch.setattr(sp.st, "session_state", cleared_state)
+    cm_cleared = FakeCookieManager({sp.COOKIE_KEY: '{"consent":null,"seeds":{}}'})
+    assert not restore_session_from_cookie(cm_cleared)
+    assert cleared_state["cookie_consent"] is None
+    assert cleared_state["seeds"] == {}

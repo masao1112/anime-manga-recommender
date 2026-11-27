@@ -117,13 +117,14 @@ def load_profile(cookie_manager: stx.CookieManager | None = None) -> dict[str, A
 
 
 def clear_profile(cookie_manager: stx.CookieManager) -> None:
-    """Expire and empty the single profile cookie atomically on a non-aborted render pass."""
+    """Overwrite the profile cookie with cleared consent & empty seeds (more reliable than past-expiry in cloud iframes)."""
     same_site, secure = _cookie_security_attrs()
+    cleared_payload = json.dumps({"consent": None, "seeds": {}}, separators=(",", ":"))
     try:
         cookie_manager.set(
             COOKIE_KEY,
-            "",
-            expires_at=datetime.now() - timedelta(days=1),
+            cleared_payload,
+            expires_at=datetime.now() + timedelta(days=COOKIE_EXPIRY_DAYS),
             same_site=same_site,
             secure=secure if secure else None,
             key="delete_profile_cookie",
@@ -174,13 +175,16 @@ def restore_session_from_cookie(cookie_manager: stx.CookieManager) -> bool:
             return False
 
     if profile is not None:
-        consent = profile.get("consent")
-        if consent is False:
-            st.session_state["cookie_consent"] = False
-            st.session_state.pop("ui_cookie_consent", None)
+        if "consent" in profile:
+            raw_consent = profile.get("consent")
+            consent_val: bool | None = True if raw_consent is True else False if raw_consent is False else None
         else:
-            st.session_state["cookie_consent"] = True
-            st.session_state.pop("ui_cookie_consent", None)
+            # Backwards compatibility for older cookies written without explicit consent field
+            consent_val = True if profile.get("seeds") else None
+
+        st.session_state["cookie_consent"] = consent_val
+        st.session_state.pop("ui_cookie_consent", None)
+        if consent_val is True:
             clean_seeds = _sanitize_seeds(profile.get("seeds"))
             if clean_seeds:
                 st.session_state["seeds"] = clean_seeds
