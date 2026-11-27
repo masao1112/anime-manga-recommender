@@ -134,18 +134,22 @@ def clear_profile(cookie_manager: stx.CookieManager) -> None:
     st.session_state["_last_saved_signature"] = _snapshot_signature({}, _current_prefs(), None)
 
 
+def _bump_consent_widget() -> None:
+    st.session_state["_consent_widget_gen"] = int(st.session_state.get("_consent_widget_gen", 0)) + 1
+
+
 def request_clear_profile() -> None:
-    """Clear session seeds/consent and defer cookie expiry to the post-rerun render pass."""
+    """Clear session seeds/consent and defer cookie clear to the post-rerun render pass."""
     st.session_state["seeds"] = {}
     st.session_state["cookie_consent"] = None
-    st.session_state.pop("ui_cookie_consent", None)
+    _bump_consent_widget()
     st.session_state["_pending_clear_cookie"] = True
 
 
 def request_set_consent(allowed: bool) -> None:
     """Record user cookie consent choice and flush to browser cookie on post-rerun pass."""
     st.session_state["cookie_consent"] = allowed
-    st.session_state.pop("ui_cookie_consent", None)
+    _bump_consent_widget()
     st.session_state["_last_saved_signature"] = None
 
 
@@ -183,7 +187,7 @@ def restore_session_from_cookie(cookie_manager: stx.CookieManager) -> bool:
             consent_val = True if profile.get("seeds") else None
 
         st.session_state["cookie_consent"] = consent_val
-        st.session_state.pop("ui_cookie_consent", None)
+        _bump_consent_widget()
         if consent_val is True:
             clean_seeds = _sanitize_seeds(profile.get("seeds"))
             if clean_seeds:

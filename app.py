@@ -162,8 +162,8 @@ def _set_browse_genre(genre: str) -> None:
     st.session_state.browse_genre = genre
 
 
-def _on_toggle_cookie_consent() -> None:
-    request_set_consent(bool(st.session_state.get("ui_cookie_consent")))
+def _on_toggle_cookie_consent(widget_key: str) -> None:
+    request_set_consent(bool(st.session_state.get(widget_key)))
 
 
 @st.dialog("Báo cáo đánh giá mô hình", width="large")
@@ -217,11 +217,13 @@ def _render_settings_popover(recommender: Recommender, cookie_manager: Any) -> N
         st.divider()
         st.markdown("**Lưu trữ sở thích (Cookie)**")
         consent_val = st.session_state.get("cookie_consent")
+        consent_wkey = f"ui_cookie_consent_{int(st.session_state.get('_consent_widget_gen', 0))}"
         st.checkbox(
             "Cho phép lưu sở thích bằng cookie",
             value=(consent_val is True),
-            key="ui_cookie_consent",
+            key=consent_wkey,
             on_change=_on_toggle_cookie_consent,
+            args=(consent_wkey,),
         )
 
         seeds = st.session_state.get("seeds", {})
