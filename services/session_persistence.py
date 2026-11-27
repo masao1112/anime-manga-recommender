@@ -48,9 +48,10 @@ def _sanitize_seeds(raw_seeds: Any) -> dict[str, float]:
     for k, v in raw_seeds.items():
         if isinstance(k, str) and ":" in k:
             try:
-                clean[k] = float(v)
+                num = float(v)
             except (TypeError, ValueError):
-                clean[k] = 1.0
+                num = 1.0
+            clean[k] = -1.0 if num < 0 else 1.0
     return clean
 
 

@@ -123,7 +123,9 @@ def _resolve_images_for_frames(
 
 
 def _toggle_seed(item_key: str) -> None:
-    if item_key in st.session_state.seeds:
+    """Toggle liked state: unliked/disliked -> liked (1.0), liked -> removed."""
+    current = st.session_state.seeds.get(item_key)
+    if current is not None and float(current) > 0:
         del st.session_state.seeds[item_key]
     else:
         st.session_state.seeds[item_key] = 1.0
@@ -271,7 +273,7 @@ def main() -> None:
 
     # Compact header bar: Brand | Search | Settings
     seeds: dict[str, float] = st.session_state.seeds
-    h_left, h_mid, h_clear, h_right = st.columns([2.1, 4.3, 0.45, 1.25], gap="small", vertical_alignment="center")
+    h_left, h_mid, h_clear, h_right = st.columns([2.0, 4.1, 0.55, 1.35], gap="small", vertical_alignment="center")
     with h_left:
         st.markdown(
             '<div class="brand-wrap">'

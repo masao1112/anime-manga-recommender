@@ -1,8 +1,9 @@
-"""Reusable content-first UI components for discovery, search, taste shelf, and detail view."""
+"""Reusable content-first UI components optimized for desktop and mobile."""
 
 from __future__ import annotations
 
 from html import escape
+import re
 from typing import Any, Callable, Mapping
 
 import pandas as pd
@@ -13,17 +14,13 @@ from services.recommender_service import get_related_items
 
 
 RATING_LABELS: dict[int, str] = {
-    2: "Rất thích",
     1: "Thích",
     -1: "Không thích",
-    -2: "Rất không thích",
 }
 
 RATING_ICONS: dict[int, str] = {
-    2: "♥",
-    1: "♡",
-    -1: "↓",
-    -2: "✕",
+    1: "♥",
+    -1: "✕",
 }
 
 FORMAT_LABELS: dict[str, str] = {
@@ -41,6 +38,22 @@ FORMAT_LABELS: dict[str, str] = {
     "manhua": "Manhua",
     "doujinshi": "Doujinshi",
 }
+
+_MD_ESCAPE_RE = re.compile(r"([\\*_`~\[\]$<>])")
+
+
+def _safe_btn_label(text: str, max_len: int = 44) -> str:
+    """Truncate long titles consistently and escape Streamlit button markdown."""
+    clean = " ".join(text.split())
+    if len(clean) > max_len:
+        clean = clean[: max_len - 1].rstrip() + "…"
+    return _MD_ESCAPE_RE.sub(r"\\\1", clean)
+
+
+def _normalize_rating(val: float | int | None) -> int:
+    if val is None:
+        return 1
+    return -1 if float(val) < 0 else 1
 
 
 def format_subtitle(row: Mapping[str, Any], extra: Mapping[str, str] | None = None) -> str:
@@ -95,13 +108,11 @@ def render_genre_chips(
     return str(selected) if selected else "Tất cả"
 
 
-def render_poster_card_html(
+def render_poster_html(
     row: Mapping[str, Any],
     image: ImageResolution,
-    extra: Mapping[str, str] | None = None,
-    reason: str = "",
 ) -> str:
-    """Generate clean, uniform 2:3 poster card HTML with lazy loading and client-side SVG fallback."""
+    """Render 2:3 poster image with media & score badges."""
     title = str(row.get("title") or "Không rõ tên")
     media = str(row.get("media") or "anime").lower()
     media_label = "Anime" if media == "anime" else "Manga" if media == "manga" else media.title()
@@ -111,27 +122,35 @@ def render_poster_card_html(
         if pd.notna(score_val) and float(score_val) > 0
         else ""
     )
-    subtitle = format_subtitle(row, extra)
-    genres = list(row.get("genres") or [])[:2]
-    tags_text = " · ".join(genres) if genres else "Chưa phân loại"
     fallback_uri = build_placeholder_data_uri(title, media)
-    reason_block = f'<div class="card-reason">{escape(reason)}</div>' if reason else ""
 
     return (
-        '<div class="media-card">'
-        '<div class="poster-frame">'
+        '<div class="card-marker"></div>'
+        '<div class="poster-frame card-poster-top">'
         f'<img src="{escape(image.url)}" alt="{escape(title)}" loading="lazy" '
         f'referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=\'{fallback_uri}\';" />'
         '<div class="poster-gradient"></div>'
         f'<span class="badge-media">{escape(media_label)}</span>'
         f"{score_badge}"
         "</div>"
-        '<div class="card-body">'
-        f'<div class="card-title" title="{escape(title)}">{escape(title)}</div>'
+    )
+
+
+def render_card_meta_html(
+    row: Mapping[str, Any],
+    extra: Mapping[str, str] | None = None,
+    reason: str = "",
+) -> str:
+    """Render compact card metadata lines beneath the clickable title."""
+    subtitle = format_subtitle(row, extra)
+    genres = list(row.get("genres") or [])[:2]
+    tags_text = " · ".join(genres) if genres else "Chưa phân loại"
+    reason_block = f'<div class="card-reason">{escape(reason)}</div>' if reason else ""
+    return (
+        '<div class="card-meta-foot">'
         f'<div class="card-sub">{escape(subtitle)}</div>'
         f'<div class="card-tags">{escape(tags_text)}</div>'
         f"{reason_block}"
-        "</div>"
         "</div>"
     )
 
@@ -147,43 +166,66 @@ def render_card_grid(
     on_open_detail: Callable[[str, str], None] | None = None,
     on_toggle_seed: Callable[[str], None] | None = None,
 ) -> None:
-    """Render a responsive multi-column gallery of poster cards with uniform 50/50 actions."""
+    """Render responsive poster gallery: click title for details, vector heart to toggle like."""
     if df.empty:
         return
 
     rows = [row for _, row in df.iterrows()]
-    for start in range(0, len(rows), columns_per_row):
-        cols = st.columns(columns_per_row, gap="medium")
-        chunk = rows[start : start + columns_per_row]
-        for col, row in zip(cols, chunk):
-            item_key = str(row["key"])
-            image = images.get(item_key) or ImageResolution(
-                url=build_placeholder_data_uri(str(row.get("title") or ""), str(row.get("media") or "anime")),
-                source="placeholder",
-                is_placeholder=True,
-            )
-            reason = str(row.get("reason") or "") if show_reason else ""
-            with col:
-                st.markdown(
-                    '<div class="card-marker"></div>'
-                    + render_poster_card_html(row, image, extra_meta.get(item_key), reason=reason),
-                    unsafe_allow_html=True,
-                )
-                in_seeds = item_key in seeds
-                c1, c2 = st.columns(2, gap="small")
-                if c1.button("Chi tiết", key=f"{key_prefix}_detail_{item_key}", use_container_width=True):
+    cols = st.columns(len(rows), gap="small")
+    for col, row in zip(cols, rows):
+        item_key = str(row["key"])
+        title = str(row.get("title") or "Không rõ tên")
+        image = images.get(item_key) or ImageResolution(
+            url=build_placeholder_data_uri(title, str(row.get("media") or "anime")),
+            source="placeholder",
+            is_placeholder=True,
+        )
+        reason = str(row.get("reason") or "") if show_reason else ""
+        seed_val = seeds.get(item_key)
+        if seed_val is None:
+            heart_state = "unliked"
+            heart_help = "Thêm vào yêu thích"
+        elif float(seed_val) > 0:
+            heart_state = "liked"
+            heart_help = "Bỏ thích"
+        else:
+            heart_state = "disliked"
+            heart_help = "Chuyển sang Thích"
+
+        with col:
+            st.markdown(render_poster_html(row, image), unsafe_allow_html=True)
+
+            t_col, h_col = st.columns([4.4, 1.1], gap="small", vertical_alignment="top")
+            with t_col:
+                st.markdown('<div class="card-title-btn-marker"></div>', unsafe_allow_html=True)
+                if st.button(
+                    _safe_btn_label(title),
+                    key=f"{key_prefix}_title_{item_key}",
+                    type="tertiary",
+                    help=f"Xem chi tiết: {title}",
+                    use_container_width=True,
+                ):
                     if on_open_detail:
                         on_open_detail(item_key, reason)
-                like_label = "✓ Đã thích" if in_seeds else "+ Thích"
-                like_type = "primary" if in_seeds else "secondary"
-                if c2.button(
-                    like_label,
-                    key=f"{key_prefix}_seed_{item_key}",
-                    type=like_type,
+            with h_col:
+                st.markdown(
+                    f'<div class="heart-marker heart-{heart_state}"></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    "♥" if heart_state == "liked" else "♡",
+                    key=f"{key_prefix}_heart_{item_key}",
+                    type="tertiary",
+                    help=heart_help,
                     use_container_width=True,
                 ):
                     if on_toggle_seed:
                         on_toggle_seed(item_key)
+
+            st.markdown(
+                render_card_meta_html(row, extra_meta.get(item_key), reason=reason),
+                unsafe_allow_html=True,
+            )
 
 
 def render_taste_shelf(
@@ -196,7 +238,7 @@ def render_taste_shelf(
     on_remove_seed: Callable[[str], None],
     on_clear_all: Callable[[], None],
 ) -> None:
-    """Render taste shelf — compact horizontal strip for >5 items, 5-col grid for ≤5."""
+    """Render compact taste shelf — mini cards for <=5, horizontal strip for >5."""
     keys = [k for k in seeds.keys() if k in recommender.by_key]
     n = len(keys)
     if n == 0:
@@ -210,6 +252,7 @@ def render_taste_shelf(
 
     head_left, head_right = st.columns([6.2, 1.0], gap="small", vertical_alignment="center")
     with head_left:
+        st.markdown('<div class="shelf-head-marker"></div>', unsafe_allow_html=True)
         render_section_header("Hồ sơ sở thích", summary)
     with head_right:
         if st.button("Xóa hết", key="clear_all_seeds", use_container_width=True):
@@ -229,8 +272,8 @@ def render_taste_shelf(
                 is_placeholder=True,
             )
             fallback_uri = build_placeholder_data_uri(title, media)
-            rating_val = int(seeds[item_key])
-            rating_icon = RATING_ICONS.get(rating_val, "♡")
+            rating_val = _normalize_rating(seeds[item_key])
+            rating_icon = RATING_ICONS[rating_val]
             rating_cls = "pos" if rating_val > 0 else "neg"
 
             cards_html.append(
@@ -243,7 +286,7 @@ def render_taste_shelf(
                 f'<span class="taste-mini-badge {rating_cls}">{rating_icon}</span>'
                 "</div>"
                 f'<div class="taste-mini-title" title="{escape(title)}">{escape(title)}</div>'
-                f'<div class="taste-mini-rating">{escape(RATING_LABELS.get(rating_val, ""))}</div>'
+                f'<div class="taste-mini-rating">{escape(RATING_LABELS[rating_val])}</div>'
                 "</div>"
             )
 
@@ -254,38 +297,44 @@ def render_taste_shelf(
             unsafe_allow_html=True,
         )
 
-        with st.expander(f"Quản lý & chỉnh sửa {n} tác phẩm đã chọn", expanded=False):
+        with st.expander(f"Chỉnh sửa & xem chi tiết {n} tác phẩm", expanded=False):
             per_row = 5
             for start in range(0, len(keys), per_row):
                 cols = st.columns(per_row, gap="small")
                 for col, item_key in zip(cols, keys[start : start + per_row]):
                     idx = recommender.by_key[item_key]
                     row = recommender.items.iloc[idx]
+                    title = str(row["title"])
+                    current_val = _normalize_rating(seeds[item_key])
                     with col:
-                        st.markdown(
-                            f'<div class="taste-manage-title" title="{escape(str(row["title"]))}">'
-                            f'{escape(str(row["title"]))}</div>',
-                            unsafe_allow_html=True,
-                        )
-                        current_val = int(seeds[item_key])
-                        selected_val = st.selectbox(
+                        st.markdown('<div class="taste-manage-item"></div>', unsafe_allow_html=True)
+                        t_c, d_c = st.columns([4.2, 1.0], gap="small", vertical_alignment="center")
+                        with t_c:
+                            st.markdown('<div class="card-title-btn-marker"></div>', unsafe_allow_html=True)
+                            if st.button(
+                                _safe_btn_label(title, max_len=28),
+                                key=f"taste_m_title_{item_key}",
+                                type="tertiary",
+                                help=f"Xem chi tiết: {title}",
+                                use_container_width=True,
+                            ):
+                                on_open_detail(item_key, "")
+                        with d_c:
+                            if st.button("✕", key=f"taste_del_{item_key}", type="tertiary", help="Bỏ khỏi hồ sơ", use_container_width=True):
+                                on_remove_seed(item_key)
+                        selected_val = st.segmented_control(
                             "Đánh giá",
-                            options=[2, 1, -1, -2],
-                            index=[2, 1, -1, -2].index(current_val) if current_val in (2, 1, -1, -2) else 1,
+                            options=[1, -1],
+                            default=current_val,
                             format_func=lambda x: RATING_LABELS[x],
                             key=f"taste_rate_{item_key}",
                             label_visibility="collapsed",
                         )
-                        if selected_val != current_val:
-                            on_update_rating(item_key, selected_val)
-                        b1, b2 = st.columns([2, 1], gap="small")
-                        if b1.button("Chi tiết", key=f"taste_det_{item_key}", use_container_width=True):
-                            on_open_detail(item_key, "")
-                        if b2.button("✕", key=f"taste_del_{item_key}", help="Bỏ khỏi hồ sơ", use_container_width=True):
-                            on_remove_seed(item_key)
+                        if selected_val is not None and selected_val != current_val:
+                            on_update_rating(item_key, int(selected_val))
     else:
-        # Always render a 5-column grid so 1-4 cards keep consistent 1/5th width
-        cols = st.columns(5, gap="small")
+        # Compact CSS-grid cards for <=5 items (5 cols desktop, 3 tablet, 2 mobile)
+        cols = st.columns(len(keys), gap="small")
         for col, item_key in zip(cols, keys):
             idx = recommender.by_key[item_key]
             row = recommender.items.iloc[idx]
@@ -300,37 +349,41 @@ def render_taste_shelf(
             media_label = "Anime" if media == "anime" else "Manga"
             year_txt = (extra_meta.get(item_key) or {}).get("year", "")
             badge_text = f"{media_label} · {year_txt}" if year_txt else media_label
+            current_val = _normalize_rating(seeds[item_key])
+            state_cls = "pos" if current_val > 0 else "neg"
+            state_icon = RATING_ICONS[current_val]
 
             with col:
                 st.markdown(
-                    '<div class="taste-card">'
-                    '<div class="poster-frame">'
+                    '<div class="taste-marker"></div>'
+                    '<div class="poster-frame card-poster-top">'
                     f'<img src="{escape(image.url)}" alt="{escape(title)}" loading="lazy" '
                     f'referrerpolicy="no-referrer" onerror="this.onerror=null;this.src=\'{fallback_uri}\';" />'
                     '<div class="poster-gradient"></div>'
                     f'<span class="badge-media">{escape(badge_text)}</span>'
-                    "</div>"
-                    f'<div class="taste-title" title="{escape(title)}">{escape(title)}</div>'
+                    f'<span class="taste-mini-badge {state_cls}">{state_icon}</span>'
                     "</div>",
                     unsafe_allow_html=True,
                 )
-                current_val = int(seeds[item_key])
-                selected_val = st.selectbox(
-                    "Đánh giá",
-                    options=[2, 1, -1, -2],
-                    index=[2, 1, -1, -2].index(current_val) if current_val in (2, 1, -1, -2) else 1,
-                    format_func=lambda x: RATING_LABELS[x],
-                    key=f"taste_rate_{item_key}",
-                    label_visibility="collapsed",
+                t_col, rm_col = st.columns([4.2, 1.0], gap="small", vertical_alignment="top")
+                with t_col:
+                    st.markdown('<div class="card-title-btn-marker"></div>', unsafe_allow_html=True)
+                    if st.button(
+                        _safe_btn_label(title, max_len=36),
+                        key=f"taste_det_{item_key}",
+                        type="tertiary",
+                        help=f"Xem chi tiết & đổi Thích/Không thích: {title}",
+                        use_container_width=True,
+                    ):
+                        on_open_detail(item_key, "")
+                with rm_col:
+                    st.markdown('<div class="taste-rm-marker"></div>', unsafe_allow_html=True)
+                    if st.button("✕", key=f"taste_del_{item_key}", type="tertiary", help="Bỏ khỏi hồ sơ", use_container_width=True):
+                        on_remove_seed(item_key)
+                st.markdown(
+                    f'<div class="taste-status-line {state_cls}">{escape(RATING_LABELS[current_val])}</div>',
+                    unsafe_allow_html=True,
                 )
-                if selected_val != current_val:
-                    on_update_rating(item_key, selected_val)
-
-                c1, c2 = st.columns([2, 1], gap="small")
-                if c1.button("Chi tiết", key=f"taste_det_{item_key}", use_container_width=True):
-                    on_open_detail(item_key, "")
-                if c2.button("✕", key=f"taste_del_{item_key}", help="Bỏ", use_container_width=True):
-                    on_remove_seed(item_key)
 
 
 @st.dialog("Chi tiết tác phẩm", width="large")
@@ -343,7 +396,7 @@ def show_work_detail_dialog(
     reason: str = "",
     sfw_only: bool = True,
 ) -> None:
-    """Display rich work details, cross-media counterpart, and direct taste actions."""
+    """Display work details, cross-media links, and binary Thích / Không thích control."""
     idx = recommender.by_key.get(item_key)
     if idx is None:
         st.warning("Không tìm thấy tác phẩm trong catalog.")
@@ -355,7 +408,7 @@ def show_work_detail_dialog(
     extra = extra_meta.get(item_key, {})
     fallback_uri = build_placeholder_data_uri(title, media)
 
-    left, right = st.columns([1.15, 2.1], gap="large")
+    left, right = st.columns([1.2, 2.0], gap="large")
     with left:
         st.markdown(
             '<div class="poster-frame" style="border-radius:10px;border:1px solid rgba(255,255,255,0.1);">'
@@ -366,17 +419,20 @@ def show_work_detail_dialog(
         )
         st.write("")
         current = seeds.get(item_key)
-        rating_choice = st.radio(
-            "Mức độ yêu thích của bạn",
-            options=[2, 1, -1, -2],
-            index=[2, 1, -1, -2].index(int(current)) if current in (2, 1, -1, -2) else 1,
-            format_func=lambda x: RATING_LABELS[x],
-            key=f"dlg_radio_{item_key}",
+        current_norm = _normalize_rating(current) if current is not None else 1
+        rating_choice = st.segmented_control(
+            "Trạng thái sở thích",
+            options=[1, -1],
+            default=current_norm,
+            format_func=lambda x: f"{RATING_ICONS[x]} {RATING_LABELS[x]}",
+            key=f"dlg_rate_{item_key}",
+            width="stretch",
         )
+        chosen_val = int(rating_choice) if rating_choice is not None else current_norm
         btn_col1, btn_col2 = st.columns(2, gap="small")
-        save_label = "Cập nhật" if item_key in seeds else "Lưu sở thích"
+        save_label = "Cập nhật" if item_key in seeds else "Lưu"
         if btn_col1.button(save_label, type="primary", key=f"dlg_save_{item_key}", use_container_width=True):
-            st.session_state.seeds[item_key] = float(rating_choice)
+            st.session_state.seeds[item_key] = float(chosen_val)
             st.rerun()
         if item_key in seeds:
             if btn_col2.button("Bỏ chọn", key=f"dlg_rm_{item_key}", use_container_width=True):
@@ -384,7 +440,7 @@ def show_work_detail_dialog(
                 st.rerun()
         else:
             if btn_col2.button("Tương tự", key=f"dlg_sim_{item_key}", use_container_width=True):
-                st.session_state.seeds = {item_key: 2.0}
+                st.session_state.seeds = {item_key: 1.0}
                 st.rerun()
 
         url = row.get("url")
@@ -433,7 +489,7 @@ def show_work_detail_dialog(
                 r1, r2 = st.columns([4, 1.5], vertical_alignment="center")
                 r1.write(f"{rel_row['title']} ({rel_media})")
                 if rel_key in seeds:
-                    r2.caption("Đã chọn")
-                elif r2.button("+ Thích", key=f"dlg_rel_{item_key}_{rel_key}", use_container_width=True):
+                    r2.caption("♥ Đã thích" if seeds[rel_key] > 0 else "✕ Không thích")
+                elif r2.button("♡ Thích", key=f"dlg_rel_{item_key}_{rel_key}", use_container_width=True):
                     st.session_state.seeds[rel_key] = 1.0
                     st.rerun()

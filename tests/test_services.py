@@ -19,7 +19,7 @@ from services.recommender_service import (  # noqa: E402
     resolve_starter_pack,
     search_items,
 )
-from services.session_persistence import parse_profile_payload  # noqa: E402
+from services.session_persistence import _sanitize_seeds, parse_profile_payload  # noqa: E402
 
 
 def _sample_catalog(tmp_path: Path) -> pd.DataFrame:
@@ -232,3 +232,4 @@ def test_parse_profile_payload_handles_raw_and_url_encoded_json():
     assert parse_profile_payload(encoded) == {"seeds": {"anime:1": 2.0}, "prefs": {"sfw_only": True}}
     assert parse_profile_payload("") is None
     assert parse_profile_payload("not-json") is None
+    assert _sanitize_seeds({"anime:1": 2.0, "manga:5": -2.0}) == {"anime:1": 1.0, "manga:5": -1.0}
